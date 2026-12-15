@@ -1,0 +1,5 @@
+{
+  "name": "kowep",
+  "version": "0.1.0",
+  "description": "Ics merge checks for calendar files (typescript, single file, no dependencies)"
+}
