@@ -1,98 +1,64 @@
-# kowep
+# zicab
 
-A tiny TypeScript checker: ics merge for calendar files, readable in one sitting.
+zicab is a rotator for applications without built-in log management, renaming, shrinking and expiring their output files.
 
-Ics merge checks for calendar files (typescript, single file, no dependencies)
+## Why another rotator
 
-## Documentation
+Distribution tooling expects administrator rights and central config, a poor fit for unprivileged services and slim images. Runaway log growth remains a frequent reason machines fall over.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-- [Releases](https://github.com/tahuq/kowep/releases)
-- [Wiki](https://github.com/tahuq/kowep/wiki)
-
-## Setup
+## Usage
 
 ```sh
-npm install github:tahuq/kowep
+zicab --keep 10 --size 100M ~/svc/logs/*.log
+zicab --config policy.toml --daily --compress gzip
 ```
 
-Zero dependencies; requires Node 20 or newer.
+A single sweep happens per invocation; triggering it is your scheduler's job.
 
-## Quick start
+## Rename or truncate
 
-```sh
-npx kowep sample.ical
-```
+Moving the file aside then signalling the writer is lossless, assuming it knows how to respond. `--signal HUP --pidfile app.pid` does this. Copying the contents and truncating the original works with any program but can lose lines written between the two steps. Choose it with `--copytruncate`; the help text warns about the loss honestly.
 
-From code:
+## Writers and truncation
 
-```ts
-import { run } from "./index";
+Truncation only behaves if the writer opened the file for appending. Otherwise the program keeps writing at its old offset and the file becomes sparse, apparently as large as before. On Linux it inspects the holder's descriptor and alerts you.
 
-process.exitCode = run(["--apply", "sample.ical"]);
-```
+## Retention
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+- `--keep` limits the number of rotated files.
+- `--max-age` removes anything older than the given duration.
+- A space budget, trimming from the oldest end.
 
-## Command-line options
+All three can be combined, and whichever is hit first applies.
 
-| Option | Effect |
-|---|---|
-| `--stop` | halt after the first failing check |
-| `--apply` | write fixes to a new file |
-| `--json` | emit a JSON array of findings |
-| `--first N` | check only the first N events |
+## Naming
 
-## The problem
+Archives are stamped with the date instead of renumbered, meaning each keeps one stable name and incremental backups stay small.
 
-What goes wrong in practice: exceptions to a recurrence are stored as separate RECURRENCE-ID events; and separately, all-day events use DATE values, not midnight date-times.
+## Crash safety
 
-## Checks
+Compression writes to a temporary file and renames it once complete, and the uncompressed copy is deleted only afterwards. A lock file prevents two overlapping runs.
 
-- Recurrence rules with time zones expand differently across DST changes.
-- UID collisions make clients merge unrelated events.
-- VTIMEZONE blocks can disagree with the current IANA rules.
-- Lines longer than 75 octets must be folded.
+## Preview first
 
-## Common questions
+`--plan` prints every rename, compression and deletion without doing any of it. Run it after editing retention rules, since a wrong glob combined with a short age limit deletes things you meant to keep.
 
-**Large inputs?**
-It reads events incrementally, so memory use stays low.
+## Status
 
-**CI friendly?**
-Yes; exit status plus optional JSON.
+Zero indicates full success; one indicates at least one failure, explained on stderr.
 
+## Policy in TOML
 
-## Reporting issues
+Several groups can be described in one TOML file, each with its own pattern, size, retention and signal. Flags take priority temporarily. Empty globs raise a notice, since relocated logs would otherwise swell unnoticed.
 
-Pull requests should add a test that fails before the fix.
+## Permissions
 
-## Reference
+The new file is created with the mode and ownership of the old one. Running as root against a directory writable by another user is refused without `--allow-unsafe-dir`, since a planted symbolic link could redirect a privileged truncation to any file.
 
-Exceptions to a recurrence are stored as separate RECURRENCE-ID events. All-day events use DATE values, not midnight date-times. Recurrence rules with time zones expand differently across DST changes. UID collisions make clients merge unrelated events. VTIMEZONE blocks can disagree with the current IANA rules. Lines longer than 75 octets must be folded.
+## Sparing quiet files
 
-## Example run
+Set a floor so idle logs are not rotated into piles of tiny archives. Previously packed files are left as they are.
 
-```
-[FIXABLE] kowep event=1 exceptions to a recurrence are stored as separate RECURRENCE
-[OK] kowep event=2 all-day events use DATE values, not midnight date-times
-[OK] kowep event=3 recurrence rules with time zones expand differently across D
-[OK] kowep event=4 UID collisions make clients merge unrelated events
-[WARN] kowep event=5 VTIMEZONE blocks can disagree with the current IANA rules
-[WARN] kowep event=6 lines longer than 75 octets must be folded
-[WARN] kowep event=7 exceptions to a recurrence are stored as separate RECURRENCE
-[OK] kowep event=8 all-day events use DATE values, not midnight date-times
-```
+## Testing a policy
 
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Unclear input is flagged rather than interpreted. Results on stdout, errors on stderr. Everything is a command-line option.
-
-## Releases
-
-- No release yet.
+Point it at a scratch folder filled with generated files and compare the plan with what you expected. `--now` overrides the clock, so age limits can be exercised without waiting a week.
